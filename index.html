@@ -53,7 +53,7 @@ legend,label.l{font-weight:700;font-size:15px;margin-bottom:8px;display:block}
 <body>
 
 <header class="hero">
- <span class="ver" title="Version déployée">v1.4 · 13/12/2026</span>
+ <span class="ver" title="Version déployée">v1.5 · 13/12/2026</span>
  <div class="wrap">
   <div>
    <h1>Que faire aujourd'hui, près de chez vous&nbsp;?</h1>
@@ -135,6 +135,13 @@ legend,label.l{font-weight:700;font-size:15px;margin-bottom:8px;display:block}
 .favs{padding:8px 0 32px}.favs h2{font-size:24px;font-weight:800;margin-bottom:12px}
 .favs .grid{display:grid;grid-template-columns:repeat(auto-fill,minmax(min(100%,300px),1fr));gap:12px}
 .favs .c{cursor:default}
+.share{border:0;background:none;padding:0;color:var(--teal);font-weight:700;font-size:14px;min-height:32px;cursor:pointer}
+.share:hover{text-decoration:underline}
+.fhead{display:flex;flex-wrap:wrap;gap:10px;align-items:center;justify-content:space-between;margin-bottom:12px}.fhead h2{margin:0}
+.fhead button{min-height:44px;padding:0 16px;border:2px solid var(--teal);background:transparent;color:var(--teal);border-radius:12px;font-weight:700;cursor:pointer}
+.fhead .pri{background:var(--teal);color:#fff}
+#toast{position:fixed;left:50%;bottom:20px;transform:translate(-50%,20px);opacity:0;pointer-events:none;background:var(--ink);color:var(--bg);padding:12px 18px;border-radius:12px;font-weight:500;max-width:calc(100% - 32px);transition:.25s;z-index:1000}
+#toast.on{opacity:1;transform:translate(-50%,0)}
 .favbtn{flex:none;min-height:40px;padding:6px 14px;border:2px solid var(--coral);border-radius:999px;background:var(--card);color:var(--coral);font-weight:700;font-size:14px;cursor:pointer;text-decoration:none;display:inline-flex;align-items:center}
 .mute{color:var(--mute)}
 .load{display:flex;align-items:center;gap:12px;font-weight:500}
@@ -159,8 +166,13 @@ legend,label.l{font-weight:700;font-size:15px;margin-bottom:8px;display:block}
 footer{border-top:2px solid var(--line);padding:20px 0 32px;font-size:13px;color:var(--mute)}
 footer a{color:var(--teal)}
 </style>
+<section class="favs wrap" id="shared" hidden>
+ <div class="fhead"><h2 id="sht">Liste partagée avec vous</h2><button type="button" class="pri" id="shadd">Tout ajouter à mes favoris</button></div>
+ <div class="grid" id="shl"></div>
+</section>
+
 <section class="favs wrap" id="favs" hidden>
- <h2 id="favt">Mes favoris</h2>
+ <div class="fhead"><h2 id="favt">Mes favoris</h2><button type="button" id="favshare">Partager ma liste</button></div>
  <div class="grid" id="favl"></div>
 </section>
 
@@ -168,6 +180,7 @@ footer a{color:var(--teal)}
  <h2>Et sans chercher de lieu</h2>
  <div class="ig" id="ig"></div>
 </section>
+<div id="toast" role="status" aria-live="polite"></div>
 <footer><div class="wrap">Lieux&nbsp;: © contributeurs <a href="https://www.openstreetmap.org/copyright">OpenStreetMap</a>. Horaires et tarifs indicatifs, à vérifier avant de partir.</div></footer>
 
 <script src="https://cdnjs.cloudflare.com/ajax/libs/leaflet/1.9.4/leaflet.min.js"></script>
@@ -334,7 +347,7 @@ const draw=()=>{
  markers=vis.map((i,n)=>L.circleMarker([i.lat,i.lon],{radius:7,color:'#fff',weight:2,fillColor:'#0f7173',fillOpacity:.95}).addTo(layer).bindPopup(`<strong>${esc(i.name)}</strong><br>${esc(i.cat.nom)} · ${fmtD(i.d)}`).on('click',()=>sel(n,false)));
  const pts=[[origin.lat,origin.lon],...vis.map(i=>[i.lat,i.lon])];
  map.fitBounds(pts,{padding:[30,30],maxZoom:16});
- $('list').querySelectorAll('.c').forEach((el,n)=>el.addEventListener('click',e=>{if(e.target.closest('a,.fav'))return;sel(n,true)}));
+ $('list').querySelectorAll('.c').forEach((el,n)=>el.addEventListener('click',e=>{if(e.target.closest('a,.fav,.share'))return;sel(n,true)}));
 };
 const sel=(n,fromList)=>{
  document.querySelectorAll('.c.sel').forEach(e=>e.classList.remove('sel'));
@@ -349,6 +362,7 @@ const card=(i,n)=>{
  const t=i.tags,links=[`<a href="https://www.google.com/maps/dir/?api=1&destination=${i.lat},${i.lon}" target="_blank" rel="noopener">Itinéraire</a>`];
  const web=t.website||t['contact:website'];
  if(web&&/^https?:\/\//.test(web))links.push(`<a href="${esc(web)}" target="_blank" rel="noopener">Site web</a>`);
+ links.push(`<button type="button" class="share" data-k="${esc(fkey(i))}">Partager</button>`);
  const addr=[t['addr:housenumber'],t['addr:street']].filter(Boolean).join(' ');
  const k=fkey(i),on=isFav(k);
  return `<article class="c" tabindex="0"><div class="top"><div class="tags">${i.d!=null?`<span class="d">${fmtD(i.d)}</span>`:''}<span>${esc(i.cat.nom)}</span><span>${i.cat.io==='in'?'Intérieur':'Extérieur'}</span><span>${esc(i.prix)}</span></div><button class="fav" type="button" data-k="${esc(k)}" aria-pressed="${on}" aria-label="${on?'Retirer des favoris':'Ajouter aux favoris'}">${STAR}</button></div>
@@ -395,7 +409,7 @@ $('f').addEventListener('submit',async e=>{
   filter='all';
   $('filt').innerHTML=`<button type="button" data-c="all" aria-pressed="true">Tout (${items.length})</button>`+cats.filter(c=>counts[c.id]).map(c=>`<button type="button" data-c="${c.id}" aria-pressed="false">${esc(c.nom)} (${counts[c.id]})</button>`).join('');
   $('filt').hidden=false;
-  draw();renderFavs();
+  draw();renderFavs();renderShared();
  }catch(ex){
   clearInterval(tick);const m=String(ex.message);
   $('rt').textContent='Recherche impossible';
@@ -404,13 +418,58 @@ $('f').addEventListener('submit',async e=>{
 });
 $('filt').addEventListener('click',e=>{const b=e.target.closest('button');if(!b)return;filter=b.dataset.c;$('filt').querySelectorAll('button').forEach(x=>x.setAttribute('aria-pressed',x===b));draw()});
 
+let shared=[];
+const toFav=i=>{const t=i.tags||{},keep={};['website','contact:website','opening_hours','addr:street','addr:housenumber'].forEach(x=>{if(t[x])keep[x]=t[x]});return{k:fkey(i),name:i.name,catNom:i.cat?.nom??i.catNom,io:i.cat?.io??i.io,prix:i.prix,lat:+i.lat,lon:+i.lon,tags:keep}};
+const findAny=k=>items.find(x=>fkey(x)===k)||favs.find(x=>x.k===k)||shared.find(x=>x.k===k);
+const asCard=f=>({...f,cat:{nom:f.catNom,io:f.io},d:origin?dist(origin,f):null});
+
+/* ---------- Partage ---------- */
+let tt;
+const toast=m=>{const el=$('toast');el.textContent=m;el.classList.add('on');clearTimeout(tt);tt=setTimeout(()=>el.classList.remove('on'),3200)};
+const share=async(title,text,url)=>{
+ if(navigator.share){try{await navigator.share({title,text,url});return}catch(e){if(e.name==='AbortError')return}}
+ try{await navigator.clipboard.writeText(text+'\n'+url);toast('Copié ! Collez-le dans un message.')}
+ catch(e){toast('Copie impossible : '+url)}
+};
+const here_url=()=>location.origin+location.pathname;
+const b64e=o=>{const b=new TextEncoder().encode(JSON.stringify(o));let s='';b.forEach(x=>s+=String.fromCharCode(x));return btoa(s).replace(/\+/g,'-').replace(/\//g,'_').replace(/=+$/,'')};
+const b64d=s=>{const b=atob(s.replace(/-/g,'+').replace(/_/g,'/'));return JSON.parse(new TextDecoder().decode(Uint8Array.from(b,c=>c.charCodeAt(0))))};
+const sharePlace=i=>{
+ const t=i.tags||{},addr=[t['addr:housenumber'],t['addr:street']].filter(Boolean).join(' ');
+ const nom=i.cat?.nom??i.catNom;
+ share(i.name,`${i.name} — ${nom}${addr?', '+addr:''}`,`https://www.google.com/maps/search/?api=1&query=${(+i.lat).toFixed(5)},${(+i.lon).toFixed(5)}`);
+};
+$('favshare').addEventListener('click',()=>{
+ const data=favs.map(f=>[f.name,f.catNom,f.io,f.prix,+f.lat.toFixed(5),+f.lon.toFixed(5),f.tags['addr:housenumber']||'',f.tags['addr:street']||'']);
+ share('Ma liste d\'activités',`Ma liste de ${favs.length} activité${favs.length>1?'s':''} :`,here_url()+'#liste='+b64e(data));
+});
+const renderShared=()=>{
+ $('shared').hidden=!shared.length;
+ $('sht').textContent=`Liste partagée avec vous (${shared.length})`;
+ $('shl').innerHTML=shared.map(f=>card(asCard(f))).join('');
+};
+const loadShared=()=>{
+ const m=location.hash.match(/^#liste=([\w-]+)$/);if(!m){shared=[];renderShared();return}
+ try{
+  shared=b64d(m[1]).slice(0,200).map(a=>{const tags={};if(a[6])tags['addr:housenumber']=String(a[6]);if(a[7])tags['addr:street']=String(a[7]);const f={name:String(a[0]),catNom:String(a[1]),io:a[2]==='in'?'in':'out',prix:String(a[3]),lat:+a[4],lon:+a[5],tags};f.k=fkey(f);return f}).filter(f=>isFinite(f.lat)&&isFinite(f.lon));
+ }catch(e){shared=[];toast('Lien de partage invalide.')}
+ renderShared();
+ if(shared.length)$('shared').scrollIntoView({behavior:'smooth'});
+};
+$('shadd').addEventListener('click',()=>{
+ let n=0;for(const f of shared)if(!isFav(f.k)){favs.push({...f});n++}
+ saveFavs();renderFavs();renderShared();toast(n?`${n} lieu${n>1?'x':''} ajouté${n>1?'s':''} à vos favoris.`:'Tout est déjà dans vos favoris.');
+});
+document.addEventListener('click',e=>{const b=e.target.closest('.share');if(!b)return;e.stopPropagation();const i=findAny(b.dataset.k);if(i)sharePlace(i)});
+window.addEventListener('hashchange',loadShared);
+
 const saveFavs=()=>{try{localStorage.setItem('idees-fav',JSON.stringify(favs))}catch(e){}};
 const renderFavs=()=>{
  $('favs').hidden=!favs.length;
  $('favlink').hidden=!favs.length;
  $('favlink').textContent=`Mes favoris (${favs.length})`;
  $('favt').textContent=`Mes favoris (${favs.length})`;
- $('favl').innerHTML=favs.map(f=>card({...f,cat:{nom:f.catNom,io:f.io},d:origin?dist(origin,f):null})).join('');
+ $('favl').innerHTML=favs.map(f=>card(asCard(f))).join('');
 };
 document.addEventListener('click',e=>{
  const b=e.target.closest('.fav');if(!b)return;
@@ -418,16 +477,15 @@ document.addEventListener('click',e=>{
  const k=b.dataset.k;
  if(isFav(k))favs=favs.filter(f=>f.k!==k);
  else{
-  const i=items.find(x=>fkey(x)===k);if(!i)return;
-  const t=i.tags,keep={};['website','contact:website','opening_hours','addr:street','addr:housenumber'].forEach(x=>{if(t[x])keep[x]=t[x]});
-  favs.unshift({k,name:i.name,catNom:i.cat.nom,io:i.cat.io,prix:i.prix,lat:i.lat,lon:i.lon,tags:keep});
+  const i=findAny(k);if(!i)return;
+  favs.unshift(toFav(i));
  }
  saveFavs();
  const on=isFav(k);
  document.querySelectorAll('.fav').forEach(x=>{if(x.dataset.k===k){x.setAttribute('aria-pressed',on);x.setAttribute('aria-label',on?'Retirer des favoris':'Ajouter aux favoris')}});
  renderFavs();
 });
-renderFavs();
+renderFavs();loadShared();
 
 const showIdeas=q=>{
  const r=IDEAS.filter(i=>q.age>=i[2]&&q.age<=i[3]&&(q.io==='any'||i[4]==='any'||i[4]===q.io)&&(q.cout!=='paid')&&(q.soc==='any'||i[6]==='both'||i[6]===q.soc));
