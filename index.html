@@ -226,30 +226,80 @@ $('gps').addEventListener('click',()=>{
   here={lat:p.coords.latitude,lon:p.coords.longitude};
   $('gps').textContent='Localisé ✓';$('gps').classList.add('on');
   $('lieu').value='';$('lieu').placeholder='Ma position actuelle';err('');
+  places(here,+$('rayon').value).catch(()=>{});
  },()=>{$('gps').textContent='Me localiser';err('Localisation refusée : tapez une ville ou une adresse.')},{enableHighAccuracy:true,timeout:12000,maximumAge:300000});
 });
 $('lieu').addEventListener('input',()=>{if(here){here=null;$('gps').textContent='Me localiser';$('gps').classList.remove('on');$('lieu').placeholder='Ville, quartier ou adresse'}});
 
 const read=()=>{const fd=new FormData($('f'));return{lieu:$('lieu').value.trim(),age:Math.max(1,Math.min(99,parseInt($('ageN').value)||0)),rayon:+$('rayon').value,io:fd.get('io'),cout:fd.get('cout'),soc:fd.get('soc')}};
 
-const geocode=async q=>{
- const r=await fetch('https://nominatim.openstreetmap.org/search?format=json&limit=1&accept-language=fr&q='+encodeURIComponent(q));
- if(!r.ok)throw new Error('geo');
- const j=await r.json();
- if(!j.length)throw new Error('notfound');
- return{lat:+j[0].lat,lon:+j[0].lon,label:j[0].display_name.split(',').slice(0,3).join(',')};
+/* ---------- Cache local (accélère les recherches répétées) ---------- */
+const store={
+ get(k){try{const v=JSON.parse(localStorage.getItem(k));if(v&&v.exp>Date.now())return v.data}catch(e){}return null},
+ set(k,data,ttl){const put=()=>localStorage.setItem(k,JSON.stringify({exp:Date.now()+ttl,data}));
+  try{put()}catch(e){try{Object.keys(localStorage).filter(x=>x.startsWith('op:')).forEach(x=>localStorage.removeItem(x));put()}catch(e2){}}}
 };
 
-const SERVERS=['https://overpass-api.de/api/interpreter','https://overpass.kumi.systems/api/interpreter'];
-const cond=(k,v)=>k==='sport'?`["sport"~"(^|;)${v}(;|$)"]`:`["${k}"="${v}"]`;
-const overpass=async(cats,p,r)=>{
- const parts=cats.flatMap(c=>c.sel.map(s=>`nwr${Object.entries(s).map(([k,v])=>cond(k,v)).join('')}(around:${r},${p.lat},${p.lon});`));
- const q=`[out:json][timeout:25];(${parts.join('')});out center tags 600;`;
- let last;
- for(const u of SERVERS){
-  try{const res=await fetch(u,{method:'POST',body:'data='+encodeURIComponent(q),headers:{'Content-Type':'application/x-www-form-urlencoded'}});if(res.ok)return(await res.json()).elements;last=res.status}catch(e){last=e}
+/* ---------- Géocodage : Photon (rapide), puis Nominatim en secours ---------- */
+const geocode=async q=>{
+ const ck='geo:'+q.toLowerCase();const c=store.get(ck);if(c)return c;
+ let g=null;
+ try{
+  const r=await fetch('https://photon.komoot.io/api/?limit=1&lang=fr&q='+encodeURIComponent(q),{signal:AbortSignal.timeout(5000)});
+  const f=(await r.json()).features?.[0];
+  if(f){const p=f.properties;g={lat:f.geometry.coordinates[1],lon:f.geometry.coordinates[0],label:[p.name,p.city,p.country].filter((x,i,a)=>x&&a.indexOf(x)===i).join(', ')}}
+ }catch(e){}
+ if(!g){
+  const r=await fetch('https://nominatim.openstreetmap.org/search?format=json&limit=1&accept-language=fr&q='+encodeURIComponent(q));
+  if(!r.ok)throw new Error('geo');
+  const j=await r.json();if(!j.length)throw new Error('notfound');
+  g={lat:+j[0].lat,lon:+j[0].lon,label:j[0].display_name.split(',').slice(0,3).join(',')};
  }
- throw new Error('overpass '+last);
+ store.set(ck,g,30*864e5);return g;
+};
+
+/* ---------- Overpass : requête regroupée, toutes catégories, serveurs en concurrence ---------- */
+const SERVERS=['https://overpass-api.de/api/interpreter','https://overpass.private.coffee/api/interpreter','https://overpass.kumi.systems/api/interpreter'];
+const buildQuery=(p,r)=>{
+ const single={},multi={};
+ for(const s of CATS.flatMap(c=>c.sel)){
+  const e=Object.entries(s);
+  if(e.length===1){(single[e[0][0]]??=new Set()).add(e[0][1]);continue}
+  const key=e.filter(([k])=>k!=='sport').map(([k,v])=>`["${k}"="${v}"]`).join('');
+  multi[key]??=new Set();if(s.sport)multi[key].add(s.sport);
+ }
+ const ar=`(around:${r},${p.lat.toFixed(5)},${p.lon.toFixed(5)});`;
+ const parts=[
+  ...Object.entries(single).map(([k,v])=>`nwr["${k}"~"^(${[...v].join('|')})$"]${ar}`),
+  ...Object.entries(multi).map(([k,v])=>`nwr${k}${v.size?`["sport"~"(^|;)(${[...v].join('|')})(;|$)"]`:''}${ar}`)
+ ];
+ return `[out:json][timeout:20];(${parts.join('')});out center tags qt 1500;`;
+};
+const ask=(u,q,ctl)=>fetch(u,{method:'POST',body:'data='+encodeURIComponent(q),headers:{'Content-Type':'application/x-www-form-urlencoded'},signal:ctl.signal})
+ .then(r=>{if(!r.ok)throw new Error(r.status);return r.json()}).then(j=>j.elements);
+// Lance le 1er serveur, puis les suivants s'il tarde (3 s) ou échoue ; garde la 1re réponse.
+const race=q=>new Promise((res,rej)=>{
+ const ctls=[];let done=false,fails=0,started=0,timer;
+ const start=()=>{
+  if(done||started>=SERVERS.length)return;
+  const ctl=new AbortController();ctls.push(ctl);const u=SERVERS[started++];
+  clearTimeout(timer);timer=setTimeout(start,3000);
+  ask(u,q,ctl).then(els=>{if(done)return;done=true;clearTimeout(timer);ctls.forEach(c=>c!==ctl&&c.abort());res(els)})
+   .catch(()=>{if(done)return;if(++fails>=SERVERS.length){clearTimeout(timer);rej(new Error('overpass'))}else start()});
+ };
+ start();
+});
+// Cache par zone (~100 m) : changer d'âge, de budget, etc. ne relance pas de recherche.
+const inflight=new Map();
+const places=(p,r)=>{
+ const ck=`op:${p.lat.toFixed(3)},${p.lon.toFixed(3)}`;
+ const c=store.get(ck);if(c&&c.r>=r)return Promise.resolve(c.els);
+ const ik=ck+':'+r;if(inflight.has(ik))return inflight.get(ik);
+ const pr=race(buildQuery(p,r)).then(els=>{
+  const slim=els.map(e=>({lat:e.lat??e.center?.lat,lon:e.lon??e.center?.lon,tags:e.tags})).filter(e=>e.lat!=null);
+  store.set(ck,{r,els:slim},6*36e5);return slim;
+ }).finally(()=>inflight.delete(ik));
+ inflight.set(ik,pr);return pr;
 };
 const matches=(t,s)=>Object.entries(s).every(([k,v])=>k==='sport'?(t.sport||'').split(';').includes(v):t[k]===v);
 const dist=(a,b)=>{const R=6371e3,f=x=>x*Math.PI/180,dl=f(b.lat-a.lat),dn=f(b.lon-a.lon);const h=Math.sin(dl/2)**2+Math.cos(f(a.lat))*Math.cos(f(b.lat))*Math.sin(dn/2)**2;return 2*R*Math.asin(Math.sqrt(h))};
@@ -293,16 +343,18 @@ $('f').addEventListener('submit',async e=>{
  const cats=CATS.filter(c=>q.age>=c.a[0]&&q.age<=c.a[1]&&(q.io==='any'||c.io===q.io)&&(q.soc==='any'||c.soc==='both'||c.soc===q.soc));
  busy=true;$('go').disabled=true;$('filt').hidden=true;
  $('rt').textContent='Recherche autour de vous…';$('rs').textContent='';
- $('out').innerHTML='<div class="load"><span class="dot"></span>Interrogation d\'OpenStreetMap…</div>';
+ $('out').innerHTML='<div class="load"><span class="dot"></span><span id="lt">Recherche des lieux…</span></div>';
+ const t0=Date.now(),tick=setInterval(()=>{const lt=$('lt');if(lt)lt.textContent=`Recherche des lieux… ${Math.round((Date.now()-t0)/1000)} s`;else clearInterval(tick)},1000);
  $('res').scrollIntoView({behavior:'smooth'});
  showIdeas(q);
  try{
   let label='votre position';
   if(here)origin=here;else{const g=await geocode(q.lieu);origin=g;label=g.label}
-  const els=cats.length?await overpass(cats,origin,q.rayon):[];
+  const els=cats.length?(await places(origin,q.rayon)).filter(e=>dist(origin,e)<=q.rayon):[];
+  clearInterval(tick);
   const seen=new Set();items=[];
   for(const el of els){
-   const t=el.tags||{},lat=el.lat??el.center?.lat,lon=el.lon??el.center?.lon;
+   const t=el.tags||{},lat=el.lat,lon=el.lon;
    if(lat==null||t.access==='private'||t.access==='no')continue;
    const cat=cats.find(c=>c.sel.some(s=>matches(t,s)));if(!cat)continue;
    if(!t.name&&!cat.anon)continue;
@@ -323,7 +375,7 @@ $('f').addEventListener('submit',async e=>{
   $('filt').hidden=false;
   draw();
  }catch(ex){
-  const m=String(ex.message);
+  clearInterval(tick);const m=String(ex.message);
   $('rt').textContent='Recherche impossible';
   $('out').innerHTML=`<div class="empty">${m==='notfound'?'Lieu introuvable : essayez « ville, pays » ou un code postal.':'Le service de cartes ne répond pas pour le moment. Réessayez dans une minute.'}</div>`;
  }finally{busy=false;$('go').disabled=false}
