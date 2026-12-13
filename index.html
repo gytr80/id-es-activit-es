@@ -53,7 +53,7 @@ legend,label.l{font-weight:700;font-size:15px;margin-bottom:8px;display:block}
 <body>
 
 <header class="hero">
- <span class="ver" title="Version déployée">v1.3 · 13/12/2026</span>
+ <span class="ver" title="Version déployée">v1.4 · 13/12/2026</span>
  <div class="wrap">
   <div>
    <h1>Que faire aujourd'hui, près de chez vous&nbsp;?</h1>
@@ -101,6 +101,7 @@ legend,label.l{font-weight:700;font-size:15px;margin-bottom:8px;display:block}
    <fieldset><legend>Avec qui&nbsp;?</legend><div class="chips" id="soc"></div></fieldset>
    <p class="err" id="err" hidden></p>
    <button class="go" id="go" type="submit">Trouver des activités</button>
+   <a class="favbtn" id="favlink" href="#favs" hidden></a>
    <p class="hint">Aucune donnée n'est enregistrée sur un serveur : vos réponses restent dans votre navigateur.</p>
   </form>
  </div>
@@ -126,6 +127,15 @@ legend,label.l{font-weight:700;font-size:15px;margin-bottom:8px;display:block}
 .links{display:flex;flex-wrap:wrap;gap:14px}
 .links a{color:var(--teal);font-weight:700;text-decoration:none;font-size:14px;min-height:32px;display:inline-flex;align-items:center}
 .links a:hover{text-decoration:underline}
+.top{display:flex;gap:10px;align-items:flex-start;justify-content:space-between}
+.fav{flex:none;width:44px;height:44px;margin:-8px -8px 0 0;border:0;background:transparent;cursor:pointer;display:grid;place-items:center;border-radius:50%;color:var(--mute)}
+.fav svg{width:24px;height:24px;fill:none;stroke:currentColor;stroke-width:2;stroke-linejoin:round}
+.fav[aria-pressed=true]{color:var(--coral)}.fav[aria-pressed=true] svg{fill:currentColor}
+.fav:hover{background:var(--line)}
+.favs{padding:8px 0 32px}.favs h2{font-size:24px;font-weight:800;margin-bottom:12px}
+.favs .grid{display:grid;grid-template-columns:repeat(auto-fill,minmax(min(100%,300px),1fr));gap:12px}
+.favs .c{cursor:default}
+.favbtn{flex:none;min-height:40px;padding:6px 14px;border:2px solid var(--coral);border-radius:999px;background:var(--card);color:var(--coral);font-weight:700;font-size:14px;cursor:pointer;text-decoration:none;display:inline-flex;align-items:center}
 .mute{color:var(--mute)}
 .load{display:flex;align-items:center;gap:12px;font-weight:500}
 .dot{width:14px;height:14px;border-radius:50%;background:var(--coral);animation:b 1s infinite alternate}
@@ -149,6 +159,11 @@ legend,label.l{font-weight:700;font-size:15px;margin-bottom:8px;display:block}
 footer{border-top:2px solid var(--line);padding:20px 0 32px;font-size:13px;color:var(--mute)}
 footer a{color:var(--teal)}
 </style>
+<section class="favs wrap" id="favs" hidden>
+ <h2 id="favt">Mes favoris</h2>
+ <div class="grid" id="favl"></div>
+</section>
+
 <section class="ideas wrap" id="ideas" hidden>
  <h2>Et sans chercher de lieu</h2>
  <div class="ig" id="ig"></div>
@@ -319,19 +334,24 @@ const draw=()=>{
  markers=vis.map((i,n)=>L.circleMarker([i.lat,i.lon],{radius:7,color:'#fff',weight:2,fillColor:'#0f7173',fillOpacity:.95}).addTo(layer).bindPopup(`<strong>${esc(i.name)}</strong><br>${esc(i.cat.nom)} · ${fmtD(i.d)}`).on('click',()=>sel(n,false)));
  const pts=[[origin.lat,origin.lon],...vis.map(i=>[i.lat,i.lon])];
  map.fitBounds(pts,{padding:[30,30],maxZoom:16});
- $('list').querySelectorAll('.c').forEach((el,n)=>el.addEventListener('click',e=>{if(e.target.closest('a'))return;sel(n,true)}));
+ $('list').querySelectorAll('.c').forEach((el,n)=>el.addEventListener('click',e=>{if(e.target.closest('a,.fav'))return;sel(n,true)}));
 };
 const sel=(n,fromList)=>{
  document.querySelectorAll('.c.sel').forEach(e=>e.classList.remove('sel'));
  const el=$('list').children[n];el.classList.add('sel');
  if(fromList){map.setView(markers[n].getLatLng(),Math.max(map.getZoom(),16));markers[n].openPopup()}else el.scrollIntoView({block:'nearest',behavior:'smooth'});
 };
+const STAR='<svg viewBox="0 0 24 24" aria-hidden="true"><path d="M12 2.8l2.8 5.8 6.3.9-4.6 4.4 1.1 6.3L12 17.2l-5.6 3 1.1-6.3-4.6-4.4 6.3-.9z"/></svg>';
+const fkey=i=>i.name+'|'+(+i.lat).toFixed(5)+','+(+i.lon).toFixed(5);
+let favs=[];try{favs=JSON.parse(localStorage.getItem('idees-fav')||'[]')}catch(e){}
+const isFav=k=>favs.some(f=>f.k===k);
 const card=(i,n)=>{
  const t=i.tags,links=[`<a href="https://www.google.com/maps/dir/?api=1&destination=${i.lat},${i.lon}" target="_blank" rel="noopener">Itinéraire</a>`];
  const web=t.website||t['contact:website'];
  if(web&&/^https?:\/\//.test(web))links.push(`<a href="${esc(web)}" target="_blank" rel="noopener">Site web</a>`);
  const addr=[t['addr:housenumber'],t['addr:street']].filter(Boolean).join(' ');
- return `<article class="c" tabindex="0"><div class="tags"><span class="d">${fmtD(i.d)}</span><span>${esc(i.cat.nom)}</span><span>${i.cat.io==='in'?'Intérieur':'Extérieur'}</span><span>${esc(i.prix)}</span></div>
+ const k=fkey(i),on=isFav(k);
+ return `<article class="c" tabindex="0"><div class="top"><div class="tags">${i.d!=null?`<span class="d">${fmtD(i.d)}</span>`:''}<span>${esc(i.cat.nom)}</span><span>${i.cat.io==='in'?'Intérieur':'Extérieur'}</span><span>${esc(i.prix)}</span></div><button class="fav" type="button" data-k="${esc(k)}" aria-pressed="${on}" aria-label="${on?'Retirer des favoris':'Ajouter aux favoris'}">${STAR}</button></div>
 <h3>${esc(i.name)}</h3>${addr?`<p class="mute">${esc(addr)}</p>`:''}${t.opening_hours?`<p>Horaires&nbsp;: ${esc(t.opening_hours)}</p>`:''}<div class="links">${links.join('')}</div></article>`;
 };
 
@@ -375,7 +395,7 @@ $('f').addEventListener('submit',async e=>{
   filter='all';
   $('filt').innerHTML=`<button type="button" data-c="all" aria-pressed="true">Tout (${items.length})</button>`+cats.filter(c=>counts[c.id]).map(c=>`<button type="button" data-c="${c.id}" aria-pressed="false">${esc(c.nom)} (${counts[c.id]})</button>`).join('');
   $('filt').hidden=false;
-  draw();
+  draw();renderFavs();
  }catch(ex){
   clearInterval(tick);const m=String(ex.message);
   $('rt').textContent='Recherche impossible';
@@ -383,6 +403,31 @@ $('f').addEventListener('submit',async e=>{
  }finally{busy=false;$('go').disabled=false}
 });
 $('filt').addEventListener('click',e=>{const b=e.target.closest('button');if(!b)return;filter=b.dataset.c;$('filt').querySelectorAll('button').forEach(x=>x.setAttribute('aria-pressed',x===b));draw()});
+
+const saveFavs=()=>{try{localStorage.setItem('idees-fav',JSON.stringify(favs))}catch(e){}};
+const renderFavs=()=>{
+ $('favs').hidden=!favs.length;
+ $('favlink').hidden=!favs.length;
+ $('favlink').textContent=`Mes favoris (${favs.length})`;
+ $('favt').textContent=`Mes favoris (${favs.length})`;
+ $('favl').innerHTML=favs.map(f=>card({...f,cat:{nom:f.catNom,io:f.io},d:origin?dist(origin,f):null})).join('');
+};
+document.addEventListener('click',e=>{
+ const b=e.target.closest('.fav');if(!b)return;
+ e.stopPropagation();
+ const k=b.dataset.k;
+ if(isFav(k))favs=favs.filter(f=>f.k!==k);
+ else{
+  const i=items.find(x=>fkey(x)===k);if(!i)return;
+  const t=i.tags,keep={};['website','contact:website','opening_hours','addr:street','addr:housenumber'].forEach(x=>{if(t[x])keep[x]=t[x]});
+  favs.unshift({k,name:i.name,catNom:i.cat.nom,io:i.cat.io,prix:i.prix,lat:i.lat,lon:i.lon,tags:keep});
+ }
+ saveFavs();
+ const on=isFav(k);
+ document.querySelectorAll('.fav').forEach(x=>{if(x.dataset.k===k){x.setAttribute('aria-pressed',on);x.setAttribute('aria-label',on?'Retirer des favoris':'Ajouter aux favoris')}});
+ renderFavs();
+});
+renderFavs();
 
 const showIdeas=q=>{
  const r=IDEAS.filter(i=>q.age>=i[2]&&q.age<=i[3]&&(q.io==='any'||i[4]==='any'||i[4]===q.io)&&(q.cout!=='paid')&&(q.soc==='any'||i[6]==='both'||i[6]===q.soc));
