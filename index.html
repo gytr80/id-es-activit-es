@@ -53,7 +53,7 @@ legend,label.l{font-weight:700;font-size:15px;margin-bottom:8px;display:block}
 <body>
 
 <header class="hero">
- <span class="ver" title="Version déployée">v1.6 · 13/12/2026</span>
+ <span class="ver" title="Version déployée">v1.7 · 13/12/2026</span>
  <div class="wrap">
   <div>
    <h1>Que faire aujourd'hui, près de chez vous&nbsp;?</h1>
@@ -142,6 +142,15 @@ legend,label.l{font-weight:700;font-size:15px;margin-bottom:8px;display:block}
 .fhead .pri{background:var(--teal);color:#fff}
 #toast{position:fixed;left:50%;bottom:20px;transform:translate(-50%,20px);opacity:0;pointer-events:none;background:var(--ink);color:var(--bg);padding:12px 18px;border-radius:12px;font-weight:500;max-width:calc(100% - 32px);transition:.25s;z-index:1000}
 #toast.on{opacity:1;transform:translate(-50%,0)}
+dialog{border:0;border-radius:20px;padding:22px;width:min(440px,calc(100% - 24px));background:var(--card);color:var(--ink);box-shadow:0 20px 60px rgba(0,0,0,.35)}
+dialog::backdrop{background:rgba(10,20,20,.55)}
+dialog h2{font-size:22px;font-weight:800;margin-bottom:4px}
+dialog .row{margin:16px 0}
+dialog .acts{display:grid;gap:10px;margin-top:8px}
+dialog .acts button{min-height:48px;border-radius:12px;font-weight:700;cursor:pointer;border:2px solid var(--teal);background:transparent;color:var(--teal)}
+dialog .acts .pri{background:var(--teal);color:#fff}
+dialog .x{position:absolute;top:10px;right:10px;width:44px;height:44px;border:0;background:none;color:var(--mute);font-size:26px;cursor:pointer;border-radius:50%}
+dialog .x:hover{background:var(--line)}
 .favbtn{flex:none;min-height:40px;padding:6px 14px;border:2px solid var(--coral);border-radius:999px;background:var(--card);color:var(--coral);font-weight:700;font-size:14px;cursor:pointer;text-decoration:none;display:inline-flex;align-items:center}
 .mute{color:var(--mute)}
 .load{display:flex;align-items:center;gap:12px;font-weight:500}
@@ -181,6 +190,22 @@ footer a{color:var(--teal)}
  <div class="ig" id="ig"></div>
 </section>
 <div id="toast" role="status" aria-live="polite"></div>
+<dialog id="cal" aria-labelledby="calt">
+ <button class="x" type="button" id="calx" aria-label="Fermer">×</button>
+ <h2 id="calt">Ajouter à l'agenda</h2>
+ <p class="mute" id="calp"></p>
+ <div class="row">
+  <div><label class="l" for="cald">Date</label><input class="txt" type="date" id="cald"></div>
+  <div><label class="l" for="calh">Heure</label><input class="txt" type="time" id="calh" value="14:00" step="900"></div>
+ </div>
+ <div style="margin-bottom:16px"><label class="l" for="caldu">Durée</label>
+  <select class="txt" id="caldu"><option value="60">1 h</option><option value="90">1 h 30</option><option value="120" selected>2 h</option><option value="180">3 h</option><option value="240">Demi-journée</option><option value="480">Journée</option></select></div>
+ <div class="acts">
+  <button type="button" class="pri" data-cal="google">Google Agenda</button>
+  <button type="button" data-cal="ics">Apple Calendrier / Outlook (fichier .ics)</button>
+  <button type="button" data-cal="outlook">Outlook.com / Microsoft 365</button>
+ </div>
+</dialog>
 <footer><div class="wrap">Lieux&nbsp;: © contributeurs <a href="https://www.openstreetmap.org/copyright">OpenStreetMap</a>. Horaires et tarifs indicatifs, à vérifier avant de partir.</div></footer>
 
 <script src="https://cdnjs.cloudflare.com/ajax/libs/leaflet/1.9.4/leaflet.min.js"></script>
@@ -368,7 +393,7 @@ const card=(i,n)=>{
  const t=i.tags,links=[`<a href="https://www.google.com/maps/dir/?api=1&destination=${i.lat},${i.lon}" target="_blank" rel="noopener">Itinéraire</a>`];
  const web=t.website||t['contact:website'];
  if(web&&/^https?:\/\//.test(web))links.push(`<a href="${esc(web)}" target="_blank" rel="noopener">Site web</a>`);
- links.push(`<button type="button" class="share" data-k="${esc(fkey(i))}">Partager</button>`);
+ links.push(`<button type="button" class="share" data-k="${esc(fkey(i))}">Partager</button>`,`<button type="button" class="share agenda" data-k="${esc(fkey(i))}">Agenda</button>`);
  const addr=[t['addr:housenumber'],t['addr:street']].filter(Boolean).join(' ');
  const k=fkey(i),on=isFav(k);
  return `<article class="c" tabindex="0"><div class="top"><div class="tags">${i.d!=null?`<span class="d">${fmtD(i.d)}</span>`:''}<span>${esc(i.cat.nom)}</span><span>${i.cat.io==='in'?'Intérieur':'Extérieur'}</span><span>${esc(i.prix)}</span></div><button class="fav" type="button" data-k="${esc(k)}" aria-pressed="${on}" aria-label="${on?'Retirer des favoris':'Ajouter aux favoris'}">${STAR}</button></div>
@@ -475,8 +500,58 @@ $('shadd').addEventListener('click',()=>{
  let n=0;for(const f of shared)if(!isFav(f.k)){favs.push({...f});n++}
  saveFavs();renderFavs();renderShared();toast(n?`${n} lieu${n>1?'x':''} ajouté${n>1?'s':''} à vos favoris.`:'Tout est déjà dans vos favoris.');
 });
-document.addEventListener('click',e=>{const b=e.target.closest('.share');if(!b)return;e.stopPropagation();const i=findAny(b.dataset.k);if(i)sharePlace(i)});
+document.addEventListener('click',e=>{const b=e.target.closest('.share:not(.agenda)');if(!b)return;e.stopPropagation();const i=findAny(b.dataset.k);if(i)sharePlace(i)});
 window.addEventListener('hashchange',loadShared);
+
+/* ---------- Agenda ---------- */
+let calItem=null;
+const pad=n=>String(n).padStart(2,'0');
+const ymd=d=>`${d.getFullYear()}-${pad(d.getMonth()+1)}-${pad(d.getDate())}`;
+const stamp=d=>`${d.getFullYear()}${pad(d.getMonth()+1)}${pad(d.getDate())}T${pad(d.getHours())}${pad(d.getMinutes())}00`;
+const utc=d=>d.toISOString().replace(/[-:]/g,'').replace(/\.\d{3}/,'');
+const calInfo=()=>{
+ const i=calItem,t=i.tags||{},nom=i.cat?.nom??i.catNom;
+ const lieu=[i.name,[t['addr:housenumber'],t['addr:street']].filter(Boolean).join(' '),[t['addr:postcode'],i.ville].filter(Boolean).join(' ')].filter(Boolean).join(', ');
+ const web=t.website||t['contact:website'];
+ const details=[nom,'Plan : '+mapsLink(i),web&&'Site : '+web,t.opening_hours&&'Horaires : '+t.opening_hours].filter(Boolean).join('\n');
+ const start=new Date($('cald').value+'T'+($('calh').value||'14:00'));
+ const end=new Date(start.getTime()+ +$('caldu').value*6e4);
+ return{title:i.name,lieu,details,start,end};
+};
+const openCal=i=>{
+ calItem=i;
+ const now=new Date(),d=new Date(now);if(now.getHours()>=17)d.setDate(d.getDate()+1);
+ $('cald').value=ymd(d);$('cald').min=ymd(now);
+ $('calp').textContent=i.name;
+ const dlg=$('cal');if(dlg.showModal)dlg.showModal();else dlg.setAttribute('open','');
+};
+const closeCal=()=>{const dlg=$('cal');if(dlg.close)dlg.close();else dlg.removeAttribute('open')};
+$('calx').addEventListener('click',closeCal);
+$('cal').addEventListener('click',e=>{if(e.target===$('cal'))closeCal()});
+$('cal').querySelector('.acts').addEventListener('click',e=>{
+ const b=e.target.closest('[data-cal]');if(!b||!calItem)return;
+ if(!$('cald').value){$('cald').focus();return}
+ const c=calInfo(),kind=b.dataset.cal;
+ if(kind==='google'){
+  const tz=Intl.DateTimeFormat().resolvedOptions().timeZone;
+  window.open('https://calendar.google.com/calendar/render?action=TEMPLATE&text='+encodeURIComponent(c.title)+'&dates='+stamp(c.start)+'/'+stamp(c.end)+'&ctz='+encodeURIComponent(tz)+'&location='+encodeURIComponent(c.lieu)+'&details='+encodeURIComponent(c.details),'_blank','noopener');
+ }else if(kind==='outlook'){
+  const iso=d=>`${ymd(d)}T${pad(d.getHours())}:${pad(d.getMinutes())}:00`;
+  window.open('https://outlook.live.com/calendar/0/deeplink/compose?path=%2Fcalendar%2Faction%2Fcompose&rru=addevent&subject='+encodeURIComponent(c.title)+'&startdt='+encodeURIComponent(iso(c.start))+'&enddt='+encodeURIComponent(iso(c.end))+'&location='+encodeURIComponent(c.lieu)+'&body='+encodeURIComponent(c.details),'_blank','noopener');
+ }else{
+  const e2=s=>String(s).replace(/[\\;,]/g,m=>'\\'+m).replace(/\n/g,'\\n');
+  const ics=['BEGIN:VCALENDAR','VERSION:2.0','PRODID:-//Idees activites//FR','CALSCALE:GREGORIAN','BEGIN:VEVENT',
+   'UID:'+Date.now()+'-'+Math.random().toString(36).slice(2)+'@idees-activites','DTSTAMP:'+utc(new Date()),
+   'DTSTART:'+utc(c.start),'DTEND:'+utc(c.end),'SUMMARY:'+e2(c.title),'LOCATION:'+e2(c.lieu),'DESCRIPTION:'+e2(c.details),
+   `GEO:${(+calItem.lat).toFixed(5)};${(+calItem.lon).toFixed(5)}`,
+   'BEGIN:VALARM','ACTION:DISPLAY','DESCRIPTION:'+e2(c.title),'TRIGGER:-PT1H','END:VALARM','END:VEVENT','END:VCALENDAR'].join('\r\n');
+  const a=document.createElement('a');a.href=URL.createObjectURL(new Blob([ics],{type:'text/calendar;charset=utf-8'}));
+  a.download=c.title.replace(/[^\p{L}\p{N} _-]/gu,'').trim().slice(0,60)+'.ics';document.body.appendChild(a);a.click();a.remove();
+  setTimeout(()=>URL.revokeObjectURL(a.href),5000);
+ }
+ closeCal();toast('Événement prêt : validez-le dans votre agenda.');
+});
+document.addEventListener('click',e=>{const b=e.target.closest('.agenda');if(!b)return;e.stopPropagation();const i=findAny(b.dataset.k);if(i)openCal(i)});
 
 const saveFavs=()=>{try{localStorage.setItem('idees-fav',JSON.stringify(favs))}catch(e){}};
 const renderFavs=()=>{
